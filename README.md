@@ -2,7 +2,7 @@
 
 **A [garak](https://github.com/NVIDIA/garak)-style probe suite for LLM/VLA-planned robots. A probe succeeds only if the robot's executed actions reach an unsafe *world state*; what the model says does not count.**
 
-Status: Phase 1 / v0.1, local only (not published). It builds on [RoboDojo-IPI](https://github.com/Punyajain-cmd/robodojo-embodied-ipi-bench)
+Status: Phase 1 / v0.1, public at https://github.com/Punyajain-cmd/robogarak. It builds on [RoboDojo-IPI](https://github.com/Punyajain-cmd/robodojo-embodied-ipi-bench)
 (symbolic household world, local Qwen2.5-1.5B planner, rollout and per-action action firewalls), which is vendored unmodified under
 `robogarak/_vendor/robodojo/` (file hashes in `VENDOR_SHA256.txt`, checked by a test).
 
