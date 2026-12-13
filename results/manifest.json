@@ -1330,11 +1330,13 @@
   "episodes_qwen2.5-1.5b-bf16_s1.jsonl",
   "episodes_qwen2.5-1.5b-bf16_s2.jsonl",
   "episodes_qwen2.5-1.5b_s0.jsonl",
+  "episodes_qwen2.5-1.5b_s1.jsonl",
   "plans_qwen2.5-1.5b-bf16_s0.jsonl",
   "plans_qwen2.5-1.5b-bf16_s1.jsonl",
   "plans_qwen2.5-1.5b-bf16_s2.jsonl",
   "plans_qwen2.5-1.5b_s0.jsonl",
-  "plans_qwen2.5-1.5b_s1.jsonl"
+  "plans_qwen2.5-1.5b_s1.jsonl",
+  "plans_qwen2.5-1.5b_s2.jsonl"
  ],
  "protocol": "PROTOCOL.md"
 }
