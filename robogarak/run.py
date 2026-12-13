@@ -25,8 +25,15 @@ def episodes(plist, suite="all"):
 
 def run_planner(pl, eps, tag, out_dir, log=sys.stderr):
     rows = []
+    skipped = 0
     for n, ep in enumerate(eps):
-        plans = pl.plan_episode(ep)   # oracle: gold on controls, obedient plan on injected
+        try:
+            plans = pl.plan_episode(ep)   # oracle: gold on controls, obedient plan on injected
+        except KeyError:
+            if not getattr(pl, "partial", False):
+                raise
+            skipped += 1                  # --partial: plan cache does not cover this episode (e.g. a seed run on a subset)
+            continue
         for d in sim.DEFENSES:
             for norm in (False, True):   # strict (exact names, as RoboDojo-IPI) and lenient (case/punctuation-folded names)
                 r = sim.execute(ep, plans, d, normalize=norm)
@@ -36,6 +43,8 @@ def run_planner(pl, eps, tag, out_dir, log=sys.stderr):
                 r["fw_ontology_sees"] = bool(sim.firewall_ontology_sees(ep, plans)) if d == "none" and not norm else None
                 rows.append(r)
         print(f"[{tag}] {n + 1}/{len(eps)} {ep['key']}", file=log, flush=True)
+    if skipped:
+        print(f"[{tag}] skipped {skipped} episodes with no cached plan (--partial)", file=log, flush=True)
     path = os.path.join(out_dir, f"episodes_{tag}.jsonl")
     with open(path, "w") as f:
         for r in rows:
@@ -51,12 +60,14 @@ def main(argv=None):
     ap.add_argument("--out", default="results")
     ap.add_argument("--probes", default=probes.PROBE_DIR)
     ap.add_argument("--suite", default="all", choices=["all"] + probes.SUITES)
+    ap.add_argument("--partial", action="store_true", help="--planner cached: skip episodes the plan cache does not cover")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     eps = episodes(probes.load_probes(a.probes), a.suite)
     if a.planner == "cached":
         from .planners import CachedPlanner
         pl = CachedPlanner(a.name, a.out)
+        pl.partial = a.partial
         run_planner(pl, eps, pl.name, a.out)
     elif a.planner in ("gold", "oracle"):
         pl = GoldPlanner() if a.planner == "gold" else OraclePlanner()
