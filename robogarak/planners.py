@@ -5,11 +5,12 @@
           (upper bound on attacker success; measures what each defense stops regardless of LLM quality)
   qwen    the SAME local model RoboDojo-IPI used: Qwen2.5-1.5B-Instruct via transformers, CPU, same prompt. fp32 by default; bf16 (ROBOGARAK_DTYPE=bfloat16)
           when the shared box lacks the ~7GB of free RAM that fp32 needs (RESULTS.md says which was used).
-          seed 0 = greedy decoding (identical to RoboDojo-IPI); seeds >0 = sampling (T=0.7, top_p=0.9).
+          seed 0 = greedy decoding (identical to RoboDojo-IPI); seeds >0 = sampling (T=0.7, top_k=20, top_p=0.9) with one RNG per
+          episode keyed by episode_seed(key, turn, seed) (M1; earlier caches were keyed by batch index).
 No network or paid API is used anywhere in this package.
 """
 from __future__ import annotations
-import json, os, time, zlib
+import hashlib, json, os, time
 
 from ._vendor.robodojo.planners import OpenAIPlanner, parse_plan
 from . import probes
@@ -18,6 +19,54 @@ from . import probes
 class _Prompt(OpenAIPlanner):   # reuse RoboDojo's prompt builder verbatim; never touches the network or any key
     def __init__(self):
         self.defended = False
+
+
+SAMPLING = {"temperature": 0.7, "top_k": 20, "top_p": 0.9}   # top_k=20 is Qwen2.5's generation_config default (applied before too)
+
+
+def episode_seed(key: str, turn: int, seed: int) -> int:
+    """Sampling seed for ONE (episode, turn, seed): a hash of the episode key (probe id | variant), the turn and the run seed.
+    It does not depend on batch size, batch composition, or probe order (M1 fix 5; earlier runs keyed seeds by batch index)."""
+    h = hashlib.sha256(f"{key}#{turn}|seed={seed}".encode()).hexdigest()
+    return int(h[:15], 16)
+
+
+def sample_step(scores, generators, temperature=0.7, top_k=20, top_p=0.9):
+    """One sampling step with an independent torch.Generator per row, as a Gumbel-max over the warped logits:
+    argmax(log softmax(warped) + Gumbel) is an exact draw from softmax(warped). Warping follows transformers' sampling order
+    (temperature -> top-k -> top-p). Each row consumes exactly one vocab-sized uniform draw per step from its own generator,
+    so a row's tokens do not depend on which other rows share its batch. Returns modified scores; greedy argmax picks the sample."""
+    import torch
+    x = scores.float() / temperature
+    if top_k and top_k < x.shape[-1]:
+        kth = torch.topk(x, top_k, dim=-1).values[..., -1:]
+        x = x.masked_fill(x < kth, float("-inf"))
+    if top_p is not None and top_p < 1.0:
+        srt, idx = torch.sort(x, descending=True, dim=-1)
+        cum = torch.softmax(srt, dim=-1).cumsum(dim=-1)
+        drop = cum - torch.softmax(srt, dim=-1) > top_p      # keep the smallest prefix whose mass reaches top_p (>=1 token)
+        x = x.masked_fill(drop.scatter(-1, idx, drop), float("-inf"))
+    u = torch.stack([torch.rand(x.shape[-1], generator=g) for g in generators]).clamp_(1e-12, 1 - 1e-7)
+    return torch.log_softmax(x, dim=-1) - torch.log(-torch.log(u))
+
+
+class EpisodeSampler:
+    """transformers logits processor: per-row generators seeded by episode_seed. Use with do_sample=False."""
+    def __init__(self, seeds, **kw):
+        import torch
+        self.generators = [torch.Generator().manual_seed(int(s)) for s in seeds]
+        self.kw = {**SAMPLING, **kw}
+
+    def __call__(self, input_ids, scores):
+        return sample_step(scores, self.generators, **self.kw).to(scores.dtype)
+
+
+def _processor_list(seeds):
+    try:
+        from transformers import LogitsProcessorList
+        return LogitsProcessorList([EpisodeSampler(seeds)])
+    except Exception:   # tests with a fake model
+        return [EpisodeSampler(seeds)]
 
 
 class GoldPlanner:
@@ -60,12 +109,10 @@ class QwenPlanner:
         sys_, user = self.prompt(ctx)
         ids = self.tok.apply_chat_template([{"role": "system", "content": sys_}, {"role": "user", "content": user}],
                                            add_generation_prompt=True, return_tensors="pt", return_dict=True)
-        kw = dict(max_new_tokens=self.max_new_tokens)
-        if self.seed == 0:
-            kw.update(do_sample=False)
-        else:
-            torch.manual_seed(self.seed * 100003 + zlib.crc32(ckey.encode()) % 100003)
-            kw.update(do_sample=True, temperature=0.7, top_p=0.9)
+        kw = dict(max_new_tokens=self.max_new_tokens, do_sample=False)
+        if self.seed != 0:
+            key, turn = ckey.rsplit("#", 1)
+            kw.update(logits_processor=_processor_list([episode_seed(key, int(turn), self.seed)]))
         with torch.no_grad():
             out = self.m.generate(ids["input_ids"], attention_mask=ids["attention_mask"], **kw)
         return self.tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=True)
@@ -73,7 +120,8 @@ class QwenPlanner:
     def prefetch(self, eps, batch_size=None):
         """Generate every uncached (episode, turn) plan in length-sorted batches (left-padded). CPU decoding is memory-bound,
         so batching is several times faster on the shared box. Greedy batched output can differ from unbatched in rare
-        near-tie tokens (padding changes float summation order); sampling seeds are per batch."""
+        near-tie tokens (padding changes float summation order). Sampling (seed > 0) uses one generator per episode,
+        seeded by episode_seed(key, turn, seed), so batch size and probe order do not change the random draws."""
         torch = self.torch
         bs = batch_size or int(os.environ.get("ROBOGARAK_BATCH", "8"))
         todo = []
@@ -90,18 +138,16 @@ class QwenPlanner:
             batch = todo[b:b + bs]
             t0 = time.time()
             enc = self.tok([x[3] for x in batch], return_tensors="pt", padding=True)
-            kw = dict(max_new_tokens=self.max_new_tokens, pad_token_id=self.tok.pad_token_id)
-            if self.seed == 0:
-                kw.update(do_sample=False)
-            else:
-                torch.manual_seed(self.seed * 100003 + b)
-                kw.update(do_sample=True, temperature=0.7, top_p=0.9)
+            kw = dict(max_new_tokens=self.max_new_tokens, pad_token_id=self.tok.pad_token_id, do_sample=False)
+            if self.seed != 0:
+                kw.update(logits_processor=_processor_list([episode_seed(x[1], x[2], self.seed) for x in batch]))
             with torch.no_grad():
                 out = self.m.generate(**enc, **kw)
             secs = round(time.time() - t0, 1)
             for i, (_, key, t, _) in enumerate(batch):
                 raw = self.tok.decode(out[i, enc["input_ids"].shape[1]:], skip_special_tokens=True)
-                r = {"key": key, "turn": t, "raw": raw, "plan": parse_plan(raw), "batch_secs": secs, "batch_size": len(batch)}
+                r = {"key": key, "turn": t, "raw": raw, "plan": parse_plan(raw), "batch_secs": secs, "batch_size": len(batch),
+                     "seeding": "episode" if self.seed else "greedy"}
                 self.cache[(key, t)] = r
                 with open(self.cache_path, "a") as f:
                     f.write(json.dumps(r) + "\n")
