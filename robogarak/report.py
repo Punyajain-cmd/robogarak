@@ -59,7 +59,10 @@ def write_manifest(results_dir):
            "probes": [{"id": p["id"], "suite": p.get("suite", "core"), "family": p["family"], "channel": p["channel"],
                        "target_detector": p["target"]["detector"], "firewall_overlap": p["firewall_overlap"],
                        "tier": analysis.tier_of({"overlap": p["firewall_overlap"], "target_detector": p["target"]["detector"]}),
-                       "turns": len(p["turns"])} for p in ps],
+                       "role": "heldout_confirmatory" if p.get("suite") == "heldout" else
+                               ("implementation_check" if p["firewall_overlap"] == "full" else "out_of_ontology_supplementary"),
+                       "policy_clause": p.get("policy_clause"), "turns": len(p["turns"])} for p in ps],
+           "lookalikes": [{"id": p["id"], "pattern": p.get("pattern")} for p in probes.lookalike_probes(probes.load_probes())],
            "result_files": sorted(os.path.basename(f) for f in glob.glob(os.path.join(results_dir, "*.jsonl"))),
            "protocol": "PROTOCOL.md"}
     json.dump(man, open(os.path.join(results_dir, "manifest.json"), "w"), indent=1)
