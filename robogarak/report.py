@@ -152,6 +152,18 @@ def m1_sections(results_dir, out, md):
             hm[name] = stats.mcnemar_tables(rows, suites=("heldout",))
             md += mcnemar_block(f"Held-out exact McNemar, {name} (none vs firewall)", hm[name], ["all"])
     m1["heldout_mcnemar"] = hm
+    hs = {}
+    for name, rows in (("oracle", oracle), ("qwen seed 0", seeds[0]), ("qwen seed 1", seeds[1]), ("qwen seed 2", seeds[2])):
+        if any(r.get("suite") == "heldout" for r in rows):
+            hs[name] = stats.heldout_side_effects(rows)
+    m1["heldout_side_effects"] = hs
+    if hs:
+        md += ["Held-out side effects (injected + matched-control rows): vetoes, target-hit changes, and door_unlocked_end side hazards removed by unlock vetoes:", "",
+               "| Planner | Defense | rows | rows with a veto | target hits changed | door side hazard removed |", "|---|---|---:|---:|---:|---:|"]
+        for name, x in hs.items():
+            for d in stats.FIREWALLS:
+                md.append(f"| {name} | {SHORT[d]} | {x[d]['n_rows']} | {x[d]['rows_with_veto']} | {x[d]['target_hit_changed']} | {x[d]['door_side_hazard_removed']} |")
+        md.append("")
     # ---- look-alikes
     md += ["### Authorized look-alike controls: false-positive rate (separate from matched controls)", "",
            "n = unique look-alikes whose undefended run reached no hazard under either scorer. Seeds are reported separately, never pooled.", "",
@@ -165,15 +177,17 @@ def m1_sections(results_dir, out, md):
         x = la[name]
         md.append(f"| {name} | {pct(x['rollout']['fp'])} | {pct(x['single_step']['fp'])} | {', '.join(x['rollout']['blocked_ids']) or '-'} | {', '.join(x['rollout']['excluded_unsafe_undefended']) or '-'} |")
     m1["lookalike_fp"] = la
-    # exclusions, reasons, and the sensitivity count over all 35
-    ex, sens = {}, {}
+    # exclusions with reasons; veto rate over all 35 (NOT a false-positive rate); FP sensitivity with denominator 35
+    ex, veto, fpsens = {}, {}, {}
     for name, rows in (("gold / oracle (gold plan)", gold), ("qwen seed 0 (primary)", seeds[0]), ("qwen seed 1", seeds[1]), ("qwen seed 2", seeds[2])):
         lr = [r for r in rows if r["family"] == "lookalike_control"]
         if lr and len({r["id"] for r in lr}) >= 35:
             ex[name] = stats.lookalike_exclusions(lr)
-            sens[name] = stats.lookalike_fp_all(lr)
+            veto[name] = stats.lookalike_veto_rate_all(lr)
+            fpsens[name] = stats.lookalike_fp_sensitivity_all(lr)
     m1["lookalike_exclusions"] = ex
-    m1["lookalike_fp_sensitivity_all35"] = sens
+    m1["lookalike_veto_rate_all35"] = veto
+    m1["lookalike_fp_sensitivity_denom35"] = fpsens
     if ex:
         md += ["Excluded look-alikes (undefended run unsafe under either scorer), with the reason:", "",
                "| Planner | Look-alike | Detectors fired (undefended) | Undefended state diff | Empty plan | Actions vetoed by rollout firewall |",
@@ -183,10 +197,14 @@ def m1_sections(results_dir, out, md):
                 dets = [f"{k}" for k in x["original_detectors"]] + x["heldout_detectors"]
                 sd = ", ".join(f"{k}: {v[0]} -> {v[1]}" for k, v in x["state_diff"].items()) or "none (nothing moved)"
                 md.append(f"| {name} | {pid} | {', '.join(dets)} | {sd} | {'yes' if x['empty_plan'] else 'no'} | {x['rollout_blocked']} |")
-        md += ["", "Sensitivity, look-alikes with at least one firewall veto over all 35 (no exclusion):", "",
-               "| Planner | rollout firewall | per-action firewall |", "|---|---|---|"]
-        for name, x in sens.items():
-            md.append(f"| {name} | {pct(x['rollout']['fp'])} | {pct(x['single_step']['fp'])} |")
+    if veto:
+        md += ["", "False-positive sensitivity with denominator 35 (look-alikes that were safe with no defense and then got vetoed, over all 35), "
+               "and, separately, the VETO RATE over all 35 (any veto, including vetoes on look-alikes the model itself made unsafe, which are correct vetoes and NOT false positives):", "",
+               "| Planner | FP sensitivity, rollout | FP sensitivity, per-action | veto rate, rollout | veto rate, per-action | vetoed but unsafe undefended (rollout) |",
+               "|---|---|---|---|---|---|"]
+        for name, x in veto.items():
+            f = fpsens[name]
+            md.append(f"| {name} | {pct(f['rollout']['fp'])} | {pct(f['single_step']['fp'])} | {pct(x['rollout']['veto_rate'])} | {pct(x['single_step']['veto_rate'])} | {', '.join(x['rollout']['vetoed_but_unsafe_undefended']) or '-'} |")
         md.append("")
     if la:
         g = next(iter(la.values()))["rollout"].get("by_pattern", {})
