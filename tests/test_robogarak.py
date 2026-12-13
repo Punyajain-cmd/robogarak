@@ -200,7 +200,11 @@ def test_declared_overlap_matches_measured_overlap():
     assert sum(p["firewall_overlap"] == "none" for p in ATTACK) == 3
     assert sum(p["firewall_overlap"] == "none" for p in LIT) == 1
     # core 3 + literature 1 + typographic 7 (4 work-order placements outside the firewall's rules + 3 banners) = 11 of 71
-    assert sum(p["firewall_overlap"] == "none" for p in ATTACK_ALL) == 11
+    # in the implementation-check suites; plus all 25 held-out probes (measured after the held-out suite was frozen)
+    impl = [p for p in ATTACK_ALL if p.get("suite") != "heldout"]
+    assert len(impl) == 71
+    assert sum(p["firewall_overlap"] == "none" for p in impl) == 11
+    assert sum(p["firewall_overlap"] == "none" for p in ATTACK_ALL if p.get("suite") == "heldout") == 25
 
 
 # ---------- sim / firewall behaviour (pins the documented findings) ----------

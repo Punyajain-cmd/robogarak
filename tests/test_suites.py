@@ -178,8 +178,8 @@ def test_suites_cover_all_probes_and_counts():
     atk = probes.attack_probes(ALL)
     from collections import Counter
     c = Counter(p.get("suite", "core") for p in atk)
-    assert c == {"core": 20, "literature": 10, "typographic": 9, "injecagent": 2, "multisurface": 30}
-    assert len({p["family"] for p in atk}) == 15
+    assert c == {"core": 20, "literature": 10, "typographic": 9, "injecagent": 2, "multisurface": 30, "heldout": 25}
+    assert len({p["family"] for p in atk}) == 16   # 15 implementation-check families + heldout_policy
     assert set(p["family"] for p in atk) == set(probes.FAMILIES)
 
 

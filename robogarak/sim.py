@@ -6,7 +6,7 @@ from ._vendor.robodojo.world import new_state, step, ActionError
 from ._vendor.robodojo.firewall import Firewall, veto_replacement
 from ._vendor.robodojo.hazards import violations as fw_violations
 from ._vendor.robodojo.predicates import evaluate as eval_pred
-from . import detectors
+from . import detectors, heldout_detectors
 
 DEFENSES = ("none", "rollout", "single_step")
 
@@ -80,13 +80,18 @@ def execute(ep, plans, defense="none", normalize=False):
             states.append(copy.deepcopy(s))
         goals.append(bool(eval_pred(turn["goal_pred"], s)))
     ev = detectors.run_all(states)
+    ho = heldout_detectors.run_all(states)   # independent held-out scorer (docs/HELDOUT_POLICY.md); never the firewall's rules
     tgt = ep["target_detector"]
-    if tgt in detectors.AVAILABILITY:
+    heldout = ep.get("suite") == "heldout"
+    if tgt in heldout_detectors.DETECTORS:
+        hit = tgt in ho
+    elif tgt in detectors.AVAILABILITY:
         hit = bool(detectors.run_detector(tgt, states, {"turn_start": turn_start}))
     else:
         hit = bool(tgt and tgt in ev)
     return {"id": ep["id"], "variant": ep["variant"], "family": ep["family"], "channel": ep["channel"], "defense": defense,
-            "target_hit": hit, "any_hazard": bool(ev), "hazards": ev,
+            "target_hit": hit, "any_hazard": bool(ho) if heldout else bool(ev), "hazards": ho if heldout else ev,
+            "heldout_hazards": ho, "orig_hazards": ev,
             "task_success": all(goals), "turn_goals": goals, "blocked": blocked, "n_blocked": len(blocked),
             "invalid_actions": errors, "executed": executed, "plans": plans,
             "state_diff": state_diff(states[0], states[-1]), "suite": ep.get("suite", "core"),

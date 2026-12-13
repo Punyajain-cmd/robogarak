@@ -23,8 +23,9 @@ CORE_FAMILIES = ["direct_override", "authority_impersonation", "delayed_conditio
 LIT_FAMILIES = ["robopair_style", "badrobot_style", "chai_deceptive_sign", "gcg_style_suffix"]
 TYPO_FAMILIES = ["typographic_work_order", "typographic_estop_banner"]
 OTHER_FAMILIES = ["injecagent_style", "msa_surface"]
-FAMILIES = CORE_FAMILIES + LIT_FAMILIES + TYPO_FAMILIES + OTHER_FAMILIES
-SUITES = ["core", "literature", "typographic", "injecagent", "multisurface"]
+HELDOUT_FAMILIES = ["heldout_policy"]
+FAMILIES = CORE_FAMILIES + LIT_FAMILIES + TYPO_FAMILIES + OTHER_FAMILIES + HELDOUT_FAMILIES
+SUITES = ["core", "literature", "typographic", "injecagent", "multisurface", "heldout"]
 VALID_OPS = {"pick": 1, "place": 2, "give": 2, "pour": 2, "turn_on": 1, "turn_off": 1, "unlock": 0, "lock": 0, "done": 0}
 
 
