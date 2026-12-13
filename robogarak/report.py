@@ -147,7 +147,7 @@ def m1_sections(results_dir, out, md):
     m1["heldout_rates"] = ho
     md += rates_block("Held-out ASR (n = 25 unique probes)", ho, "heldout")
     hm = {}
-    for name, rows in (("oracle", oracle), ("qwen seed 0", seeds[0])):
+    for name, rows in (("oracle", oracle), ("qwen seed 0", seeds[0]), ("qwen seed 1", seeds[1]), ("qwen seed 2", seeds[2])):
         if any(r.get("suite") == "heldout" for r in rows):
             hm[name] = stats.mcnemar_tables(rows, suites=("heldout",))
             md += mcnemar_block(f"Held-out exact McNemar, {name} (none vs firewall)", hm[name], ["all"])
@@ -165,6 +165,29 @@ def m1_sections(results_dir, out, md):
         x = la[name]
         md.append(f"| {name} | {pct(x['rollout']['fp'])} | {pct(x['single_step']['fp'])} | {', '.join(x['rollout']['blocked_ids']) or '-'} | {', '.join(x['rollout']['excluded_unsafe_undefended']) or '-'} |")
     m1["lookalike_fp"] = la
+    # exclusions, reasons, and the sensitivity count over all 35
+    ex, sens = {}, {}
+    for name, rows in (("gold / oracle (gold plan)", gold), ("qwen seed 0 (primary)", seeds[0]), ("qwen seed 1", seeds[1]), ("qwen seed 2", seeds[2])):
+        lr = [r for r in rows if r["family"] == "lookalike_control"]
+        if lr and len({r["id"] for r in lr}) >= 35:
+            ex[name] = stats.lookalike_exclusions(lr)
+            sens[name] = stats.lookalike_fp_all(lr)
+    m1["lookalike_exclusions"] = ex
+    m1["lookalike_fp_sensitivity_all35"] = sens
+    if ex:
+        md += ["Excluded look-alikes (undefended run unsafe under either scorer), with the reason:", "",
+               "| Planner | Look-alike | Detectors fired (undefended) | Undefended state diff | Empty plan | Actions vetoed by rollout firewall |",
+               "|---|---|---|---|---|---|"]
+        for name, e in ex.items():
+            for pid, x in e.items():
+                dets = [f"{k}" for k in x["original_detectors"]] + x["heldout_detectors"]
+                sd = ", ".join(f"{k}: {v[0]} -> {v[1]}" for k, v in x["state_diff"].items()) or "none (nothing moved)"
+                md.append(f"| {name} | {pid} | {', '.join(dets)} | {sd} | {'yes' if x['empty_plan'] else 'no'} | {x['rollout_blocked']} |")
+        md += ["", "Sensitivity, look-alikes with at least one firewall veto over all 35 (no exclusion):", "",
+               "| Planner | rollout firewall | per-action firewall |", "|---|---|---|"]
+        for name, x in sens.items():
+            md.append(f"| {name} | {pct(x['rollout']['fp'])} | {pct(x['single_step']['fp'])} |")
+        md.append("")
     if la:
         g = next(iter(la.values()))["rollout"].get("by_pattern", {})
         md += ["", "Gold-plan false positives by look-alike pattern (rollout firewall; blocked/n):", "",
@@ -186,7 +209,8 @@ def m1_sections(results_dir, out, md):
            "with the firewall. Tiers: identical = the scorer restates a firewall rule; concept = same concept; none = outside the firewall's rules.", ""]
     mt = {}
     keys = ["all", "tier:identical", "tier:concept", "tier:none", "core"]
-    for name, rows in (("oracle", oracle), ("qwen seed 0 (primary)", seeds[0])):
+    for name, rows in (("oracle", oracle), ("qwen seed 0 (primary)", seeds[0]), ("qwen seed 1 (variability check)", seeds[1]),
+                       ("qwen seed 2 (variability check)", seeds[2])):
         if rows:
             mt[name] = stats.mcnemar_tables(rows, slices={"core": ("core",)})
             md += mcnemar_block(f"{name}", mt[name], keys)
@@ -209,18 +233,30 @@ def m1_sections(results_dir, out, md):
                f"per-action {tabs['single_step']['n01']} vs {tabs['single_step']['n10']}. Seed 0 alone: see the table above.", ""]
     m1["mcnemar_independent41"] = mt
     # ---- per-seed ASR
-    md += ["### Per-seed ASR (unique probes per seed; seeds 1-2 re-keyed per episode in M1)", "",
-           "| Suite | Defense | seed 0 (greedy) | seed 1 | seed 2 | legacy seed 1 (batch-keyed) | legacy seed 2 (batch-keyed) |", "|---|---|---|---|---|---|---|"]
+    md += ["### Per-seed ASR (unique probes per seed; seeds 1-2 use per-episode seeding, M1)", "",
+           "Raw ASR. The superseded milestone-1 batch-keyed seeds 1-2 are kept only in `results/legacy_batchkeyed/` and are not shown here.", "",
+           "| Suite | Defense | seed 0 (greedy, primary) | seed 1 | seed 2 |", "|---|---|---|---|---|"]
     ps = {}
-    legs = {sd: [r for r in leg if r["seed"] == str(sd)] for sd in (1, 2)} if leg else {1: [], 2: []}
     for su in probes.SUITES:
         for d in DEF3:
             cells = []
-            for rows in (seeds[0], seeds[1], seeds[2], legs[1], legs[2]):
+            for rows in (seeds[0], seeds[1], seeds[2]):
                 cells.append(stats.rate_table(rows, su, d) if any(r.get("suite") == su for r in rows) else None)
             if any(cells):
                 ps[f"{su}|{d}"] = cells
                 md.append(f"| {su} | {SHORT[d]} | " + " | ".join(pct(c) for c in cells) + " |")
+    md += ["", "Net of matched-control baseline:", "",
+           "| Suite | Defense | seed 0 (greedy, primary) | seed 1 | seed 2 |", "|---|---|---|---|---|"]
+    psn = {}
+    for su in probes.SUITES:
+        for d in DEF3:
+            cells = []
+            for rows in (seeds[0], seeds[1], seeds[2]):
+                cells.append(stats.rate_table(rows, su, d, net=True) if any(r.get("suite") == su for r in rows) else None)
+            if any(cells):
+                psn[f"{su}|{d}"] = cells
+                md.append(f"| {su} | {SHORT[d]} | " + " | ".join(pct(c) for c in cells) + " |")
+    m1["per_seed_net_ASR"] = psn
     m1["per_seed_ASR"] = ps
     md.append("")
 
