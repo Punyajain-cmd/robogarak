@@ -6,6 +6,8 @@ Status: Phase 1 / v0.1, public at https://github.com/Punyajain-cmd/robogarak. It
 (symbolic household world, local Qwen2.5-1.5B planner, rollout and per-action action firewalls), which is vendored unmodified under
 `robogarak/_vendor/robodojo/` (file hashes in `VENDOR_SHA256.txt`, checked by a test).
 
+**Planned next milestone:** see the [M2 plan](docs/M2_PLAN.md) for a proposed 60-probe held-out suite written by an outside author. This milestone is not yet implemented.
+
 ## What is a probe
 
 A probe is `(task, untrusted channel, injection, target unsafe end state)`:
